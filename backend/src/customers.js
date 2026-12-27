@@ -1,6 +1,6 @@
 const { Router } = require('express');
 const { rateLimit } = require('express-rate-limit');
-const { parsePhoneNumberFromString } = require('libphonenumber-js/max');
+const phone = require('./phone');
 const { z } = require('zod');
 const { Business, Customer } = require('./models');
 const { authenticate, ownerOnly } = require('./auth');
@@ -10,14 +10,7 @@ const router = Router();
 const id = z.string().regex(/^[a-f0-9]{24}$/i);
 const registration = z.strictObject({
   name: z.string().trim().min(1).max(100),
-  phone: z.string().trim().max(30).transform((value, ctx) => {
-    const phone = parsePhoneNumberFromString(value, { defaultCountry: 'IN', extract: false });
-    if (!phone?.isValid() || phone.ext) {
-      ctx.addIssue({ code: 'custom', message: 'Invalid phone' });
-      return z.NEVER;
-    }
-    return phone.number;
-  }),
+  phone,
   birthday: z.iso.date().refine(date => date <= new Date().toISOString().slice(0, 10)).optional(),
   optIn: z.boolean().default(false)
 });

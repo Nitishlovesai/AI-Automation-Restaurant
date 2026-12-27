@@ -339,6 +339,71 @@ test('Meta test mode requires approval, restricts recipient and handles duplicat
   assert.equal((await log()).status, 'read');
 });
 
+test('first admin is unique, password hashed and role protected', async () => {
+  const initialize = require('../src/init-admin');
+  const input = { ADMIN_NAME: 'Test Admin', ADMIN_EMAIL: 'admin@demo.example', ADMIN_PASSWORD: password };
+  await assert.rejects(initialize({ ...input, ADMIN_PASSWORD: 'short' }));
+  const results = await Promise.allSettled([initialize(input),
+    initialize({ ...input, ADMIN_EMAIL: 'alternate@demo.example' })]);
+  assert.equal(results.filter(r => r.value === true).length, 1);
+  assert.equal(await initialize(input), false);
+  assert.equal(await User.countDocuments({ role: 'platform_admin' }), 1);
+  const admin = await User.findOne({ role: 'platform_admin' }).select('+passwordHash');
+  assert.notEqual(admin.passwordHash, password);
+  assert.ok(!admin.businessId);
+  await api.get(base + '/businesses').expect(401);
+  for (const token of [owner, cashier]) {
+    await get('/businesses', token).expect(403);
+    await post('/businesses', {}, token).expect(403);
+    await api.patch(base + '/businesses/' + second.id).auth(token, { type: 'bearer' })
+      .send({ status: 'disabled' }).expect(403);
+  }
+});
+
+test('admin onboarding validates data, isolates secrets and audits service status', async () => {
+  const { AuditLog } = require('../src/models');
+  const admin = await User.findOne({ role: 'platform_admin' });
+  const token = await login(admin.email);
+  const input = { name: 'Demo Cafe', businessCode: 'Demo-Cafe', address: 'Demo Lane', phone: '9876543210' };
+  const add = body => post('/businesses', body, token);
+  const edit = (id, body) => api.patch(base + '/businesses/' + id)
+    .auth(token, { type: 'bearer' }).send(body);
+  for (const invalid of [{ phone: '123' }, { businessCode: 'a/b' }, { name: ' ' },
+    { address: '' }, { status: 'invalid' }, { whatsapp: {} }, { role: 'owner' }]) {
+    await add({ ...input, ...invalid }).expect(400);
+  }
+  const cafe = (await add(input).expect(201)).body.data;
+  assert.equal(cafe.phone, '+919876543210');
+  assert.equal(cafe.businessCode, 'demo-cafe');
+  assert.equal(cafe.status, 'active');
+  await add({ ...input, businessCode: 'demo-cafe' }).expect(409);
+  await add({ ...input, businessCode: 'town-kitchen' }).expect(409);
+  await edit('invalid', { name: 'New' }).expect(400);
+  await edit(new mongoose.Types.ObjectId(), { name: 'New' }).expect(404);
+  for (const invalid of [{}, { businessCode: 'other' }, { whatsapp: {} }, { status: 'wrong' }]) {
+    await edit(cafe._id, invalid).expect(400);
+  }
+  await Business.updateOne({ _id: cafe._id }, { 'whatsapp.credentialReference': 'private-reference' });
+  const records = (await get('/businesses', token).expect(200)).body.data;
+  assert.ok(records.some(b => b.businessCode === 'town-kitchen'));
+  assert.ok(records.every(b => !b.whatsapp));
+  const changed = await edit(cafe._id, { status: 'disabled', name: 'New Cafe' }).expect(200);
+  assert.equal(changed.body.data.name, 'New Cafe');
+  assert.equal(changed.body.data.whatsapp, undefined);
+  await api.post(base + '/public/demo-cafe/register').send(customer).expect(404);
+  await edit(cafe._id, { status: 'active' }).expect(200);
+  await api.post(base + '/public/demo-cafe/register').send(customer).expect(201);
+  const logs = await AuditLog.find({ businessId: cafe._id }).sort({ _id: 1 });
+  assert.deepEqual(logs.map(log => log.status), ['active','disabled','active']);
+  assert.ok(logs.every(log => log.actorId.equals(admin._id)));
+  assert.equal(logs[1].previousStatus, 'active');
+  assert.ok(!JSON.stringify(logs).includes(input.phone));
+  await edit(second.id, { status: 'disabled' }).expect(200);
+  await list(other).expect(401);
+  await list(cashier).expect(401);
+  await list(owner).expect(200);
+});
+
 test('disabled restaurant and expired sessions cannot access customers', async () => {
   await Business.updateOne({ _id: second._id }, { status: 'disabled' });
   await list(other).expect(401);

@@ -35,6 +35,7 @@ app.get('/health', (req, res) => {
   res.status(ready ? 200 : 503).json({ data: { ready } });
 });
 app.use('/api/v1/auth', auth.router);
+app.use('/api/v1/businesses', require('./businesses'));
 app.use('/api/v1', customers);
 app.use('/api/v1', require('./campaigns'));
 app.use('/api/v1/coupons', require('./coupons'));

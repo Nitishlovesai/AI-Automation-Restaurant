@@ -1,5 +1,7 @@
 # AI-Automation-Restaurant
 
+See the [post-deployment checklist](POST_DEPLOYMENT_PLAN.md) for onboarding, WhatsApp testing, the dashboard and the first pilot.
+
 Restaurant WhatsApp Automation | Phases 1 to 3
 
 Local Express and MongoDB API for Town Kitchen. External messaging is disabled by default.
@@ -30,6 +32,32 @@ Set service variables in Railway. Keep secrets out of source control.
 Generate an HTTPS domain in Railway Networking and open `/health`. Expect HTTP 200 and `{"data":{"ready":true}}` after database connection and index setup. This check does not create a restaurant or owner. Provision accounts separately before testing login. A future sibling frontend can deploy independently from the same repo.
 
 See [Railway monorepo configuration](https://docs.railway.com/deployments/monorepo).
+
+## Platform admin and restaurant onboarding
+
+Use a MongoDB replica set. Business changes and audit records commit together.
+From the backend directory, verify that `MONGODB_URI` points to the intended database.
+For staging, use the same database as the Railway service. The local demo database is separate.
+
+1. Set `ADMIN_NAME`, `ADMIN_EMAIL` and `ADMIN_PASSWORD` privately for the one-time command. Use a unique password of 12 to 128 characters. The command can read the ignored backend/.env file. Keep the password out of command arguments, Git and chat.
+2. Run `npm run admin:init` once. Remove the three admin variables afterwards. This command refuses repeat initialization and never resets a password. Starting the API does not run it.
+3. In Postman, send `POST /api/v1/auth/login` with JSON fields `email` and `password`. Use the returned `data.token` as a Bearer token for the following requests. Confirm `GET /api/v1/auth/me` shows `platform_admin`.
+4. Send `POST /api/v1/businesses` with fictional details such as the following. Do not call or message the example number.
+
+```json
+{
+  "name": "Town Kitchen",
+  "businessCode": "town-kitchen",
+  "address": "Demo Lane, Gopalganj",
+  "phone": "+12025550123"
+}
+```
+
+5. Expect 201. Save `data._id`. Codes are unique, lowercased and fixed after creation to preserve QR links. Phone numbers default to India and are stored in international format.
+6. Send `GET /api/v1/businesses` for up to 50 restaurants. Use `?before=<last_id>` for the next page.
+7. Send `PATCH /api/v1/businesses/<id>` with `{"status":"disabled"}` to suspend access or `{"status":"active"}` to restore it. Name, address and phone are also editable. This blocks staff access while disabled. Existing unexpired sessions can resume after reactivation.
+
+Restaurant creation does not provision staff accounts or link WhatsApp credentials. The public signup form only registers customers.
 
 ## Run locally in PowerShell
 

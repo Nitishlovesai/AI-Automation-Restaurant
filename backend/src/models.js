@@ -45,7 +45,22 @@ const customer = new Schema({
 customer.index({ businessId: 1, phoneE164: 1 }, { unique: true });
 customer.index({ businessId: 1, _id: -1 });
 
+const audit = new Schema({
+  businessId: { ...businessRef, required() { return this.action !== 'admin.initialized'; } },
+  actorId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+  entityId: { type: Schema.Types.ObjectId, required: true },
+  action: { ...required, enum: ['admin.initialized', 'business.created', 'business.updated'] },
+  fields: [String],
+  previousStatus: String,
+  status: String,
+  timestamp: { type: Date, default: Date.now }
+});
+audit.index({ businessId: 1, timestamp: -1 });
+// Even simultaneous attempts to initialize the platform can only commit once.
+audit.index({ action: 1 }, { unique: true, partialFilterExpression: { action: 'admin.initialized' } });
+
 module.exports = {
+  AuditLog: model('AuditLog', audit),
   ...require('./offer-models'),
   Business: model('Business', business),
   User: model('User', user),
