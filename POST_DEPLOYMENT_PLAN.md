@@ -12,13 +12,15 @@ This checklist extends PROJECT_SPEC.md. Unchecked items describe planned work. U
 - [x] Implement one-time `npm run admin:init` outside public HTTP routes. Test concurrent initialization.
 - [x] Implement admin-only `POST /api/v1/businesses`, `GET /api/v1/businesses` and `PATCH /api/v1/businesses/:id`. Validate details and audit changes without secrets.
 - [x] Verify Town Kitchen and a second fictional business in isolated tests. Duplicate codes return 409, anonymous access returns 401 and owners/cashiers receive 403.
-- [ ] Deploy the updated backend, initialize the staging admin and verify creation, listing and status updates on Railway using the [setup instructions](README.md#platform-admin-and-restaurant-onboarding).
+- [x] Deploy the updated backend, initialize the staging admin and verify creation, listing and status updates on Railway using the [setup instructions](README.md#platform-admin-and-restaurant-onboarding).
 
 ## 3.5C | Owner and cashier accounts
 
-- [ ] Let the admin invite an owner to an existing business. Let an owner invite and disable cashiers in their own business. Use expiring, single-use invitations so users choose their own passwords.
-- [ ] Verify login, profile and logout for each role. Confirm that disabling a business or account blocks existing sessions and that neither restaurant can access the other's records.
-- [ ] Run a manual fictional campaign through the deployed API. Confirm a 20% discount on INR 600 leaves INR 480 payable, a second redemption fails and reports count one bill. This exercises database writes and transactions beyond the health check.
+- [x] Let the admin invite an owner to an existing business. Let an owner invite and disable cashiers in their own business. Use expiring, single-use invitations so users choose their own passwords.
+- [x] Verify login, profile and logout for each role. Confirm that disabling a business or account blocks existing sessions and that neither restaurant can access the other's records.
+- [x] Run a manual fictional campaign through the deployed API. Confirm a 20% discount on INR 600 leaves INR 480 payable, a second redemption fails and reports count one bill. This exercises database writes and transactions beyond the health check.
+
+Railway verification for commit 91c1ebf passed on Town Kitchen QA. A timeout during the first run required a second fictional owner and cashier pair. One simulated coupon was issued and redeemed. Duplicate redemption returned 409. The cashier needed a new login after reactivation. The test guest opted out and the QA restaurant was disabled after testing. No real WhatsApp messages were sent.
 
 ## 3.5D | WhatsApp mapping and Railway variables
 
