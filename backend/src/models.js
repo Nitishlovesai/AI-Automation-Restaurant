@@ -24,6 +24,17 @@ const user = new Schema({
 }, { timestamps: true });
 user.index({ businessId: 1, role: 1 });
 
+const invitation = new Schema({
+  businessId: businessRef,
+  invitedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+  name: required,
+  email: { ...required, lowercase: true },
+  role: { ...required, enum: ['owner', 'cashier'] },
+  tokenHash: { ...required, unique: true, select: false },
+  expiresAt: { type: Date, required: true, expires: 0 }
+}, { timestamps: true });
+invitation.index({ businessId: 1, role: 1, email: 1 }, { unique: true });
+
 const session = new Schema({
   tokenHash: { ...required, unique: true },
   userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
@@ -49,7 +60,8 @@ const audit = new Schema({
   businessId: { ...businessRef, required() { return this.action !== 'admin.initialized'; } },
   actorId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
   entityId: { type: Schema.Types.ObjectId, required: true },
-  action: { ...required, enum: ['admin.initialized', 'business.created', 'business.updated'] },
+  action: { ...required, enum: ['admin.initialized', 'business.created', 'business.updated',
+    'owner.invited', 'cashier.invited', 'invite.revoked', 'owner.joined', 'cashier.joined', 'cashier.status'] },
   fields: [String],
   previousStatus: String,
   status: String,
@@ -60,6 +72,7 @@ audit.index({ businessId: 1, timestamp: -1 });
 audit.index({ action: 1 }, { unique: true, partialFilterExpression: { action: 'admin.initialized' } });
 
 module.exports = {
+  Invitation: model('Invitation', invitation),
   AuditLog: model('AuditLog', audit),
   ...require('./offer-models'),
   Business: model('Business', business),

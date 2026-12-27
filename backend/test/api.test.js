@@ -360,6 +360,30 @@ test('first admin is unique, password hashed and role protected', async () => {
   }
 });
 
+test('invitation expiry, replacement, revocation and access checks', async () => {
+  const { Invitation } = require('../src/models');
+  const path = '/cashiers/invitations';
+  const input = { name: 'Test Staff', email: 'staff-invite@example.com' };
+  const accept = token => api.post(base + '/invitations/accept').send({ token, password });
+  await post(path, input, cashier).expect(403);
+  await post(path, { ...input, businessId: second.id }).expect(400);
+  await post(path, { ...input, role: 'platform_admin' }).expect(400);
+  await post(path, { ...input, email }).expect(409);
+  const issue = async () => (await post(path, input).expect(201)).body.data;
+  const first = await issue();
+  const replacement = await issue();
+  await accept(first.token).expect(410);
+  const revoke = '/invitations/' + replacement.invitationId + '/revoke';
+  await post(revoke, {}, other).expect(404);
+  await post(revoke, {}, cashier).expect(403);
+  await post(revoke).expect(204);
+  await accept(replacement.token).expect(410);
+  const expired = await issue();
+  await Invitation.updateOne({ _id: expired.invitationId }, { expiresAt: new Date(0) });
+  await accept(expired.token).expect(410);
+  assert.equal(await User.countDocuments({ email: input.email }), 0);
+});
+
 test('admin onboarding validates data, isolates secrets and audits service status', async () => {
   const { AuditLog } = require('../src/models');
   const admin = await User.findOne({ role: 'platform_admin' });
@@ -402,6 +426,50 @@ test('admin onboarding validates data, isolates secrets and audits service statu
   await list(other).expect(401);
   await list(cashier).expect(401);
   await list(owner).expect(200);
+});
+
+test('admin invites owner, owner manages only own cashiers, disabling revokes old sessions', async () => {
+  const { Invitation, AuditLog } = require('../src/models');
+  const admin = await login((await User.findOne({ role: 'platform_admin' })).email);
+  const cafe = await Business.findOne({ businessCode: 'demo-cafe' });
+  const path = '/businesses/' + cafe.id + '/owner-invitations';
+  const manager = { name: 'Cafe Owner', email: 'manager@cafe.example' };
+  const employee = { name: 'Cafe Staff', email: 'cashier@cafe.example' };
+  const accept = (token, extra = {}) => api.post(base + '/invitations/accept')
+    .send({ token, password, ...extra });
+  await post(path, manager, owner).expect(403);
+  await post('/businesses/' + second.id + '/owner-invitations', manager, admin).expect(404);
+  const invite = (await post(path, manager, admin).expect(201)).body.data;
+  const stored = await Invitation.findById(invite.invitationId).select('+tokenHash');
+  assert.notEqual(stored.tokenHash, invite.token);
+  await accept(invite.token, { role: 'platform_admin' }).expect(400);
+  await accept(invite.token, { password: 'short' }).expect(400);
+  const attempts = await Promise.all([accept(invite.token), accept(invite.token)]);
+  assert.deepEqual(attempts.map(r => r.status).sort(), [201, 410]);
+  const boss = await login(manager.email);
+  const me = (await get('/auth/me', boss).expect(200)).body.data;
+  assert.equal(me.businessId, cafe.id);
+  assert.equal(me.role, 'owner');
+  const issued = (await post('/cashiers/invitations', employee, boss).expect(201)).body.data;
+  const joined = (await accept(issued.token).expect(201)).body.data;
+  assert.equal(joined.role, 'cashier');
+  const staff = await login(employee.email);
+  await get('/cashiers', staff).expect(403);
+  await list(staff).expect(403);
+  const roster = (await get('/cashiers', boss).expect(200)).body.data;
+  assert.deepEqual(roster.map(r => r._id), [joined._id]);
+  assert.equal(roster[0].passwordHash, undefined);
+  const change = (token, status, target = joined._id) => api.patch(base + '/cashiers/' + target)
+    .auth(token, { type: 'bearer' }).send({ status });
+  await change(owner, 'disabled').expect(404);
+  await change(boss, 'disabled', me._id).expect(404);
+  await change(staff, 'disabled').expect(403);
+  await change(boss, 'disabled').expect(200);
+  await get('/auth/me', staff).expect(401);
+  await change(boss, 'active').expect(200);
+  await get('/auth/me', staff).expect(401);
+  assert.equal(await AuditLog.countDocuments({ entityId: joined._id, action: 'cashier.status' }), 2);
+  for (const token of [admin, boss]) await post('/auth/logout', {}, token).expect(204);
 });
 
 test('disabled restaurant and expired sessions cannot access customers', async () => {

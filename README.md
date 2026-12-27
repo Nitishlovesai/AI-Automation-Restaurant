@@ -59,6 +59,24 @@ For staging, use the same database as the Railway service. The local demo databa
 
 Restaurant creation does not provision staff accounts or link WhatsApp credentials. The public signup form only registers customers.
 
+## Owner and cashier invitations
+
+Use the API base path `/api/v1` and a Bearer token except when accepting an invitation.
+
+| Caller | Method and path | Request |
+| --- | --- | --- |
+| Platform admin | POST /businesses/:id/owner-invitations | name and email |
+| Owner | POST /cashiers/invitations | name and email |
+| Original issuing role | POST /invitations/:id/revoke | empty body |
+| Invitee | POST /invitations/accept | token and password |
+| Owner | GET /cashiers | optional before cursor for the next 50 |
+| Owner | PATCH /cashiers/:id | status of active or disabled |
+
+1. Send a JSON body such as `{"name":"Demo Owner","email":"owner@demo.example"}`. The server fixes the role and restaurant. An email can belong to only one account.
+2. The issuer receives `invitationId`, `token` and `expiresAt`. Store the ID for revocation. The token grants access to create the account. Deliver it privately to the verified recipient. There is no automatic email delivery. Keep tokens out of URLs, logs, shared Postman collections and chat.
+3. Within 24 hours the invitee submits the token and their own password (12 to 128 characters) in the JSON request body. Acceptance consumes the token. Reissuing the same pending invitation replaces the token. Revoked, expired or used tokens return 410.
+4. Sign in through `POST /auth/login` and check `GET /auth/me`. Owners can repeat the invitation flow for cashiers. Disabling a cashier revokes their sessions. Reactivation requires a fresh login.
+
 ## Run locally in PowerShell
 
 Use Node.js 22.13+ and MongoDB Community Server 8 with mongod on PATH. Start the local MongoDB service for the demo.

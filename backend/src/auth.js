@@ -66,4 +66,4 @@ router.post('/logout', authenticate, async (req, res) => {
   res.status(204).end();
 });
 
-module.exports = { router, authenticate, ownerOnly, hashPassword };
+module.exports = { router, authenticate, ownerOnly, hashPassword, digest };

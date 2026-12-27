@@ -25,6 +25,8 @@ router.use(authenticate, (req, res, next) => {
   next();
 });
 
+router.post('/:id/owner-invitations', require('./staff').inviteOwner);
+
 router.get('/', async (req, res) => {
   const { before } = z.strictObject({ before: id.optional() }).parse(req.query);
   const data = await Business.find(before ? { _id: { $lt: before } } : {})
