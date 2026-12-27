@@ -4,6 +4,33 @@ Restaurant WhatsApp Automation | Phases 1 to 3
 
 Local Express and MongoDB API for Town Kitchen. External messaging is disabled by default.
 
+## Railway staging deployment
+
+Use one Railway service for the API. Connect this GitHub repository on `main`.
+Set both paths in the service settings before deploying. The config file path is
+relative to the repository root even when the build runs inside `backend`.
+
+| Setting | Value |
+| --- | --- |
+| Root Directory | `/backend` |
+| Railway Config File | `/backend/railway.json` |
+| Watch Paths | `/backend/**` (defined in railway.json) |
+| Builder | Railpack, automatic Node install |
+| Start command | `node src/server.js` (defined in railway.json) |
+| Health check | `/health` (defined in railway.json) |
+
+Set service variables in Railway. Keep secrets out of source control.
+
+- Set `NODE_ENV=production` and `MESSAGING_MODE=off` for the first deployment.
+- Set `MONGODB_URI` to a private connection string for a dedicated MongoDB Atlas staging database. Include the database name, grant the app database read/write and index creation access, and allow the service's outbound connection in Atlas. Transactions require a replica set. Localhost points to the Railway container.
+- Leave `PORT` to Railway. The API listens on all interfaces in hosted mode. Use a single replica for the in-process rate limits and worker.
+- Leave `FRONTEND_ORIGIN` unset until a browser dashboard needs cross-origin access. Then supply its exact origin, e.g. `https://dashboard.example.com`, without a path or trailing slash.
+- Leave Meta credentials and seed passwords unset for initial health checks. The demo and seed scripts are for local use only.
+
+Generate an HTTPS domain in Railway Networking and open `/health`. Expect HTTP 200 and `{"data":{"ready":true}}` after database connection and index setup. This check does not create a restaurant or owner. Provision accounts separately before testing login. A future sibling frontend can deploy independently from the same repo.
+
+See [Railway monorepo configuration](https://docs.railway.com/deployments/monorepo).
+
 ## Run locally in PowerShell
 
 Use Node.js 22.13+ and MongoDB Community Server 8 with mongod on PATH. Start the local MongoDB service for the demo.

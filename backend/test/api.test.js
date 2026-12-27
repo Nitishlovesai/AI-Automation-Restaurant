@@ -44,6 +44,42 @@ after(async () => {
   await mongo?.stop();
 });
 
+test('hosting requires explicit database and an exact optional frontend origin', () => {
+  const { config } = require('../src/db');
+  assert.equal(config.parse({}).HOST, '127.0.0.1');
+  assert.throws(() => config.parse({ NODE_ENV: 'production' }));
+  assert.throws(() => config.parse({ RAILWAY_ENVIRONMENT_ID: 'test' }));
+  assert.throws(() => config.parse({ FRONTEND_ORIGIN: '*' }));
+  assert.throws(() => config.parse({ FRONTEND_ORIGIN: 'https://demo.example/path' }));
+});
+
+test('Railway startup, health check and browser preflight', async t => {
+  const { spawn } = require('node:child_process');
+  const { once } = require('node:events');
+  const probe = require('node:net').createServer().listen(0, '127.0.0.1');
+  await once(probe, 'listening');
+  const port = probe.address().port;
+  await new Promise(resolve => probe.close(resolve));
+  const origin = 'https://dashboard.example';
+  const [, ...args] = require('../railway.json').deploy.startCommand.split(' ');
+  const child = spawn(process.execPath, args, {
+    cwd: require('node:path').join(__dirname, '..'), windowsHide: true,
+    env: { ...process.env, NODE_ENV: 'production', RAILWAY_ENVIRONMENT_ID: 'test',
+      MONGODB_URI: process.env.MONGODB_URI, PORT: String(port), FRONTEND_ORIGIN: origin,
+      MESSAGING_MODE: 'off' }
+  });
+  t.after(() => { child.kill(); });
+  const [output] = await once(child.stdout, 'data', { signal: AbortSignal.timeout(20000) });
+  assert.ok(output.toString().includes('0.0.0.0:' + port));
+  const remote = request('http://127.0.0.1:' + port);
+  await remote.get('/health').expect(200, { data: { ready: true } });
+  await remote.options('/api/v1/customers').set('Origin', origin)
+    .set('Access-Control-Request-Method', 'POST')
+    .expect('Access-Control-Allow-Origin', origin).expect(204);
+  const denied = await remote.get('/health').set('Origin', 'https://other.example');
+  assert.equal(denied.headers['access-control-allow-origin'], undefined);
+});
+
 test('health, invalid credentials, protected profile and logout', async () => {
   await api.get('/health').expect(200, { data: { ready: true } });
   await api.post(base + '/auth/login').send({ email, password: 'wrong' }).expect(401);

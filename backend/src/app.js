@@ -7,6 +7,23 @@ const { errors } = require('./http');
 
 const app = express();
 app.use(helmet());
+if (process.env.RAILWAY_ENVIRONMENT_ID) {
+  // Railway's public edge supplies X-Real-IP. Ignore client-provided proxy chains.
+  app.set('trust proxy', 1);
+  app.use((req, res, next) => {
+    const ip = req.get('x-real-ip');
+    delete req.headers['x-forwarded-for'];
+    if (require('node:net').isIP(ip)) req.headers['x-forwarded-for'] = ip;
+    next();
+  });
+}
+if (process.env.FRONTEND_ORIGIN) {
+  app.use(require('cors')({
+    origin: [process.env.FRONTEND_ORIGIN],
+    methods: ['GET', 'POST', 'PATCH'],
+    allowedHeaders: ['Content-Type', 'Authorization']
+  }));
+}
 app.use((req, res, next) => {
   res.set('Cache-Control', 'no-store');
   next();

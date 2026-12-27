@@ -77,12 +77,21 @@ async function deliver(adapter) {
 }
 
 function startWorker(adapter) {
-  if (!adapter) return;
+  if (!adapter) return () => {};
+  let stopped = false;
+  let timer;
+  let running;
   async function tick() {
     try { await enqueue(adapter); } catch { console.error('Campaign queue unavailable'); }
+    if (stopped) return;
     try { await deliver(adapter); } catch { console.error('Message processing interrupted'); }
-    setTimeout(tick, 1000).unref();
+    if (!stopped) timer = setTimeout(() => { running = tick(); }, 1000).unref();
   }
-  tick();
+  running = tick();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    return running;
+  };
 }
 module.exports = { enqueue, deliver, startWorker };
