@@ -26,6 +26,7 @@ router.use(authenticate, (req, res, next) => {
 });
 
 router.post('/:id/owner-invitations', require('./staff').inviteOwner);
+router.use('/:id/whatsapp', require('./whatsapp'));
 
 router.get('/', async (req, res) => {
   const { before } = z.strictObject({ before: id.optional() }).parse(req.query);

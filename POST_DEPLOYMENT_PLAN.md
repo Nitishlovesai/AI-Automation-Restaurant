@@ -24,6 +24,8 @@ Railway verification for commit 91c1ebf passed on Town Kitchen QA. A timeout dur
 
 ## 3.5D | WhatsApp mapping and Railway variables
 
+- [x] Implement the admin-only status, verification and mapping APIs locally. Test duplicate sender rejection, idempotent updates, redacted audit logging and access controls against a temporary replica set.
+- [x] Exercise static, incompatible and approved coupon templates with mocked Graph responses. Block incompatible templates before coupon issuance.
 - [ ] Bind the authorized WhatsApp Business Account ID and phone number ID to Town Kitchen through the admin API. Reject duplicate or ambiguous mappings. Store only identifiers and a credential reference on the business.
 - [ ] Set the Meta variables from `backend/.env.example` privately in Railway. Local .env values are separate. Keep sending off during setup. The current adapter supports one test sender and one allowlisted recipient.
 - [ ] Check the approved template name, language and parameters against the adapter. The current payload expects one positional coupon code in the body. A zero-parameter template such as hello_world needs a separate payload.

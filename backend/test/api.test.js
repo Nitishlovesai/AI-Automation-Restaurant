@@ -322,6 +322,11 @@ test('Meta test mode requires approval, restricts recipient and handles duplicat
     META_PHONE_NUMBER_ID: '111', META_WABA_ID: '222', META_TEMPLATE: 'monday_offer',
     META_LANGUAGE: 'en_US', META_ACCESS_TOKEN: randomBytes(16).toString('hex'), META_TEST_RECIPIENT: guest.phoneE164
   }, async (url, options) => {
+    if (url.includes('/phone_numbers?')) return Response.json({ data: [{ id: '111' }] });
+    if (url.includes('/message_templates?')) return Response.json({ data: [{
+      name: 'monday_offer', language: 'en_US', status: 'APPROVED', category: 'MARKETING',
+      components: [{ type: 'BODY', text: 'Your code is {{1}}' }]
+    }] });
     calls++;
     const payload = JSON.parse(options.body);
     assert.equal(payload.to, guest.phoneE164.slice(1));
@@ -384,10 +389,12 @@ test('invitation expiry, replacement, revocation and access checks', async () =>
   assert.equal(await User.countDocuments({ email: input.email }), 0);
 });
 
+let platformToken;
 test('admin onboarding validates data, isolates secrets and audits service status', async () => {
   const { AuditLog } = require('../src/models');
   const admin = await User.findOne({ role: 'platform_admin' });
   const token = await login(admin.email);
+  platformToken = token;
   const input = { name: 'Demo Cafe', businessCode: 'Demo-Cafe', address: 'Demo Lane', phone: '9876543210' };
   const add = body => post('/businesses', body, token);
   const edit = (id, body) => api.patch(base + '/businesses/' + id)
@@ -426,6 +433,103 @@ test('admin onboarding validates data, isolates secrets and audits service statu
   await list(other).expect(401);
   await list(cashier).expect(401);
   await list(owner).expect(200);
+});
+
+test('WhatsApp mapping is admin-only, verified, unique and redacted', async t => {
+  const { AuditLog } = require('../src/models');
+  const settings = {
+    MESSAGING_MODE: 'off', META_GRAPH_VERSION: 'v23.0', META_PHONE_NUMBER_ID: '55555',
+    META_WABA_ID: '44444', META_TEMPLATE: 'hello_world', META_LANGUAGE: 'en_US',
+    META_ACCESS_TOKEN: randomBytes(32).toString('hex')
+  };
+  const previous = { ...process.env };
+  Object.assign(process.env, settings);
+  t.after(() => {
+    for (const key of Object.keys(settings)) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  });
+  let state = 'expired';
+  const requests = [];
+  t.mock.method(global, 'fetch', async (url, opts) => {
+    requests.push(opts.method);
+    assert.equal(opts.method, 'GET');
+    assert.equal(new URL(url).hostname, 'graph.facebook.com');
+    assert.equal(opts.headers.Authorization, 'Bearer ' + settings.META_ACCESS_TOKEN);
+    if (state === 'expired') return Response.json({ error: {
+      code: 190, message: settings.META_ACCESS_TOKEN
+    } }, { status: 401 });
+    if (url.includes('/phone_numbers?')) return Response.json({
+      data: [{ id: state === 'wrong' ? '999' : process.env.META_PHONE_NUMBER_ID }]
+    });
+    return Response.json({ data: [{ name: 'hello_world', language: 'en_US',
+      status: 'APPROVED', components: [{ type: 'BODY', text: 'Hello World' }] }] });
+  });
+  const route = business => '/businesses/' + business.id + '/whatsapp';
+  const town = await Business.findOne({ businessCode: 'town-kitchen' });
+  const cafe = await Business.findOne({ businessCode: 'demo-cafe' });
+  const path = route(town);
+  const ids = { phoneNumberId: settings.META_PHONE_NUMBER_ID, businessAccountId: settings.META_WABA_ID };
+  const bind = (url, input = ids, token = platformToken) =>
+    api.patch(base + url).auth(token, { type: 'bearer' }).send(input);
+  await api.get(base + path).expect(401);
+  await get(path, owner).expect(403);
+  await bind(path, ids, owner).expect(403);
+  await bind(path, { ...ids, accessToken: 'forbidden' }).expect(400);
+  await bind(path, { ...ids, phoneNumberId: '777' }).expect(422);
+  await bind(route(second)).expect(409);
+  process.env.MESSAGING_MODE = 'meta_test';
+  await bind(path).expect(409);
+  process.env.MESSAGING_MODE = 'off';
+  assert.equal(requests.length, 0);
+  const expired = await bind(path).expect(502);
+  assert.ok(!expired.text.includes(settings.META_ACCESS_TOKEN));
+  state = 'wrong';
+  await bind(path).expect(422);
+  assert.equal((await get(path, platformToken)).body.data.mapped, false);
+  state = 'ok';
+  const preview = await post(path + '/verify', {}, platformToken).expect(200);
+  assert.equal(preview.body.data.template, 'static_only');
+  assert.equal(preview.body.data.couponCompatible, false);
+  await bind(path).expect(200);
+  await bind(path).expect(200);
+  await bind(route(cafe)).expect(409);
+  const status = await get(path, platformToken).expect(200);
+  assert.equal(status.body.data.matchesConfiguredSender, true);
+  assert.ok(!status.text.includes(ids.phoneNumberId));
+  process.env.META_PHONE_NUMBER_ID = '777';
+  await bind(path, { ...ids, phoneNumberId: '777' }).expect(409);
+  const mapped = await Business.findById(town._id);
+  assert.equal(mapped.whatsapp.phoneNumberId, ids.phoneNumberId);
+  assert.equal(mapped.whatsapp.credentialReference, 'env:META_ACCESS_TOKEN');
+  const logs = await AuditLog.find({ businessId: town._id, action: 'whatsapp.mapped' });
+  assert.equal(logs.length, 1);
+  assert.ok(!JSON.stringify([mapped, logs]).includes(settings.META_ACCESS_TOKEN));
+  assert.ok(requests.every(method => method === 'GET'));
+});
+
+test('incompatible Meta templates stop before coupon creation or dispatch', async () => {
+  const { templateStatus } = require('../src/meta-check');
+  const settings = { META_TEMPLATE: 'offer', META_LANGUAGE: 'en_US' };
+  const template = { name: 'offer', language: 'en_US', status: 'APPROVED', category: 'MARKETING',
+    components: [{ type: 'BODY', text: 'Offer {{1}}' }] };
+  const check = extra => templateStatus([{ ...template, ...extra }], settings);
+  assert.equal(check({}), 'coupon_compatible');
+  assert.equal(check({ status: 'PENDING' }), 'not_approved');
+  assert.equal(check({ language: 'hi' }), 'name_or_language_missing');
+  assert.equal(check({ category: 'UTILITY' }), 'unsupported');
+  assert.equal(check({ components: [{ type: 'BODY', text: 'Offer {{1}} {{2}}' }] }), 'unsupported');
+  const adapter = { mode: 'meta_test', verifyTemplate: async () => false,
+    send: async () => assert.fail('Unexpected send') };
+  const campaign = (await post('/campaigns', { ...draft(), automation: 'meta_test' }).expect(201)).body.data;
+  const path = '/campaigns/' + campaign._id;
+  await post(path + '/approve').expect(200);
+  await post(path + '/schedule').expect(200);
+  await enqueue(adapter);
+  await deliver(adapter);
+  assert.ok(await MessageLog.exists({ campaignId: campaign._id, errorCategory: 'template_incompatible' }));
+  assert.equal(await Coupon.countDocuments({ campaignId: campaign._id }), 0);
 });
 
 test('admin invites owner, owner manages only own cashiers, disabling revokes old sessions', async () => {

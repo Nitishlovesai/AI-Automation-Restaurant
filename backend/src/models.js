@@ -13,6 +13,10 @@ const business = new Schema({
   status,
   whatsapp: { phoneNumberId: String, businessAccountId: String, credentialReference: String }
 }, { timestamps: true });
+// A sender cannot belong to two tenants, even during concurrent onboarding.
+business.index({ 'whatsapp.phoneNumberId': 1 }, {
+  unique: true, partialFilterExpression: { 'whatsapp.phoneNumberId': { $type: 'string' } }
+});
 
 const user = new Schema({
   businessId: { ...businessRef, required() { return this.role !== 'platform_admin'; } },
@@ -61,7 +65,8 @@ const audit = new Schema({
   actorId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
   entityId: { type: Schema.Types.ObjectId, required: true },
   action: { ...required, enum: ['admin.initialized', 'business.created', 'business.updated',
-    'owner.invited', 'cashier.invited', 'invite.revoked', 'owner.joined', 'cashier.joined', 'cashier.status'] },
+    'owner.invited', 'cashier.invited', 'invite.revoked', 'owner.joined', 'cashier.joined', 'cashier.status',
+    'whatsapp.mapped'] },
   fields: [String],
   previousStatus: String,
   status: String,

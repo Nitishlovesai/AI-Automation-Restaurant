@@ -173,11 +173,32 @@ With npm.cmd start or npm.cmd run dev the default MESSAGING_MODE is off. Set it 
 
 The worker checks business status, offer validity, birthday in India if relevant, and current consent before sending. HTTP 429 gets up to three total attempts with 30 and 60 second delays. Timeouts, unclear responses, server errors and abandoned claims become uncertain for manual review to prevent duplicate sends. Check the provider before taking any action. A coupon record can exist even when delivery failed. Issued counts are not delivery counts.
 
+### WhatsApp sender mapping (phase 3.5D)
+
+Use the platform admin's Bearer token and the existing restaurant ID. Start with
+`MESSAGING_MODE=off` and a replica set. The temporary demo has a separate database.
+Run `npm test` to exercise this flow offline with fake Graph responses.
+
+| Method and path | Result |
+| --- | --- |
+| GET /api/v1/businesses/:id/whatsapp | Local mapping and sender configuration flags. No network request to Meta. |
+| POST /api/v1/businesses/:id/whatsapp/verify | Empty JSON body. Reads the configured sender and template from Meta without writing or sending. |
+| PATCH /api/v1/businesses/:id/whatsapp | Verifies the sender with Meta and saves the binding and audit event atomically. |
+
+For the PATCH body use the two numeric IDs as strings, e.g. `{"phoneNumberId":"111","businessAccountId":"222"}`.
+They must match META_PHONE_NUMBER_ID and META_WABA_ID. Never submit a token in the body.
+Use the server environment for META_GRAPH_VERSION, META_ACCESS_TOKEN, META_TEMPLATE and META_LANGUAGE.
+The status endpoint checks the settings needed for these read-only Graph requests. It does not verify webhook credentials, recipient consent or delivery.
+
+The same mapping can be submitted again. A sender phone ID cannot be shared, even when a restaurant is disabled. A different sender cannot overwrite an existing mapping. Only the IDs and a fixed credential reference are saved. The MVP uses a single configured sender.
+
+Sender verification and coupon eligibility are separate. A verified sender can be linked with a static template. Only an approved MARKETING template with one positional body parameter ({{1}}) and supported text components qualifies for the coupon worker. A static template such as hello_world cannot carry a coupon. The worker fails closed when the verification request fails. Check the configuration before scheduling any delivery.
+
 ### Authorized Meta test setup only
 
 Keep MESSAGING_MODE=off until an authorized test number, opted-in test recipient and approved text template are available. No production bulk messaging mode is provided. Configure all META_ fields in .env.example privately in the actual environment. Use a supported Graph version in vNN.0 format, E.164 recipient, language code and a template with one positional body parameter for the coupon code. Use separate app secret and webhook verify token values of at least 16 characters. Never paste credentials into chat or commit them.
 
-Provision the test Business with whatsapp.phoneNumberId and whatsapp.businessAccountId matching META_PHONE_NUMBER_ID and META_WABA_ID. Use a unique mapping. Configure a public HTTPS callback through an authorized reverse proxy to /api/v1/webhooks/whatsapp and subscribe to messages. Preserve the original JSON bytes and X-Hub-Signature-256. Avoid logging callback queries or payloads. GET verifies the challenge. POST checks the signature and maps both account and phone IDs. STOP is deduplicated by inbound ID. Status updates match provider ID within the restaurant and cannot regress read to sent. Webhooks require a replica set for transactional STOP processing.
+Use the admin mapping API above before enabling test sends. Configure a public HTTPS callback through an authorized reverse proxy to /api/v1/webhooks/whatsapp and subscribe to messages. Preserve the original JSON bytes and X-Hub-Signature-256. Avoid logging callback queries or payloads. GET verifies the challenge. POST checks the signature and maps both account and phone IDs. STOP is deduplicated by inbound ID. Status updates match provider ID within the restaurant and cannot regress read to sent. Webhooks require a replica set for transactional STOP processing.
 
 Only after approval, use META_TEST_APPROVED=yes and MESSAGING_MODE=meta_test. Explicitly create a new meta_test campaign with the allowlisted template. Scheduling it can send a real message to the configured test recipient. Report accepted means Meta returned a message ID. Further statuses depend on callbacks. No n8n connection is needed for the in-process worker. Commercial licensing and workflow approval remain prerequisites for n8n integration.
 

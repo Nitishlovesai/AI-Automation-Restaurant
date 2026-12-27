@@ -1,4 +1,5 @@
 const { z } = require('zod');
+const { metaSettings, inspect } = require('./meta-check');
 
 const mock = {
   mode: 'mock',
@@ -10,16 +11,10 @@ const mock = {
 function provider(env, request = fetch) {
   if (!env.MESSAGING_MODE || env.MESSAGING_MODE === 'off') return null;
   if (env.MESSAGING_MODE === 'mock') return mock;
-  const digits = z.string().regex(/^\d+$/);
-  const config = z.object({
+  const config = metaSettings.extend({
     MESSAGING_MODE: z.literal('meta_test'),
     META_TEST_APPROVED: z.literal('yes'),
-    META_GRAPH_VERSION: z.string().regex(/^v\d+\.0$/),
     META_TEST_RECIPIENT: z.string().regex(/^\+[1-9]\d{7,14}$/),
-    META_PHONE_NUMBER_ID: digits, META_WABA_ID: digits,
-    META_TEMPLATE: z.string().regex(/^[a-z0-9_]+$/),
-    META_LANGUAGE: z.string().regex(/^[a-z]{2,3}(_[A-Z]{2})?$/),
-    META_ACCESS_TOKEN: z.string().min(1),
     META_APP_SECRET: z.string().min(16),
     META_VERIFY_TOKEN: z.string().min(16)
   }).parse(env);
@@ -27,6 +22,9 @@ function provider(env, request = fetch) {
   return {
     mode: 'meta_test',
     recipient: config.META_TEST_RECIPIENT,
+    async verifyTemplate() {
+      return (await inspect(config, request)).couponCompatible;
+    },
     permits(business, campaign) {
       return business.whatsapp?.phoneNumberId === config.META_PHONE_NUMBER_ID &&
         business.whatsapp.businessAccountId === config.META_WABA_ID &&

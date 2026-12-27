@@ -50,6 +50,17 @@ async function deliver(adapter) {
   if (!business || !campaign || (adapter.permits && !adapter.permits(business, campaign))) {
     return finish({ status: 'suppressed', errorCategory: 'unavailable' });
   }
+  // Check the remote template before issuing a coupon. The final customer
+  // consent lookup must still happen after these network requests.
+  if (adapter.verifyTemplate) {
+    let compatible;
+    try {
+      compatible = await adapter.verifyTemplate();
+    } catch {
+      return finish({ status: 'failed', errorCategory: 'meta_verification' });
+    }
+    if (!compatible) return finish({ status: 'suppressed', errorCategory: 'template_incompatible' });
+  }
   const code = generate();
   // A confirmed rejection can retry with a fresh code on the same coupon.
   const coupon = await Coupon.findOneAndUpdate({ businessId, customerId, campaignId, status: 'issued' },
