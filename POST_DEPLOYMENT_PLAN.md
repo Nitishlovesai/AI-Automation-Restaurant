@@ -32,11 +32,14 @@ Railway verification for commit 91c1ebf passed on Town Kitchen QA. A timeout dur
 
 ## 3.5E | Webhook before live sending
 
-- [ ] Configure `https://<railway-domain>/api/v1/webhooks/whatsapp` as the callback and subscribe to messages. Verify the GET challenge and signed POST handling on staging.
-- [ ] Test rejection of invalid signatures, correct tenant routing, duplicate STOP events and out-of-order delivery events. Confirm STOP suppresses queued messages in mock mode. Restore sending to off.
+- [x] Meta confirmed the active Railway callback for App ending 0208, the messages field and the WABA subscription. The pre-existing app ending 4937 remains subscribed. Railway accepted the valid challenge and simulated signed POST and rejected invalid credentials.
+- [x] Verify tenant routing, duplicate STOP events, suppression of queued mock sends and out-of-order delivery events in isolated tests.
+- [x] Confirmed one real inbound STOP receipt for Town Kitchen. The unregistered sender did not have a customer consent record to change.
 
 ## 3.5F | One authorized WhatsApp test
 
+- [x] Implement a separate admin-only static hello_world test with single-use protection. It does not activate campaigns or grant marketing consent.
+- [ ] Verify live hello_world acceptance and delivery before any separate coupon pilot.
 - [ ] Confirm explicit authorization, recipient consent, E.164 number and template approval. Review scheduled campaigns and pending jobs before enabling the worker. Stop if unrelated work could run.
 - [ ] Enable `meta_test` for one approved test campaign and one recipient. Verify Meta acceptance and match the provider ID to delivery events. Record read status only if reported. Avoid resending an uncertain result.
 - [ ] Confirm receipt, redeem the coupon once, then test an inbound STOP and verify suppression without sending another promotion. Restore `MESSAGING_MODE=off` and verify the change is active.

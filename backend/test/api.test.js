@@ -296,13 +296,23 @@ test('signed STOP suppresses queued sends and replay cannot undo fresh consent',
   await Business.updateOne({ _id: second._id }, { whatsapp: { phoneNumberId: '111', businessAccountId: '222' } });
   await api.get(webhook).query({ 'hub.mode': 'subscribe', 'hub.verify_token': process.env.META_VERIFY_TOKEN,
     'hub.challenge': '1234' }).expect(200, '1234');
+  await api.get(webhook).query({ 'hub.mode': 'subscribe', 'hub.verify_token': 'wrong',
+    'hub.challenge': '1234' }).expect(403);
   await api.post(webhook).send({}).expect(403);
   const log = await queueOne(mock);
   const guest = await Customer.findOne({ businessId: second._id });
   const event = { messages: [{ id: 'stop-1', from: guest.phoneE164.slice(1), text: { body: ' stop ' } }] };
+  await signed(event).set('X-Hub-Signature-256', 'sha256=' + '0'.repeat(64)).expect(403);
   await signed(event, '333').expect(200);
   assert.equal((await Customer.findById(guest._id)).marketingConsentStatus, 'opted_in');
   await signed(event).expect(200);
+  const stopped = await Customer.findById(guest._id);
+  assert.equal(stopped.marketingConsentStatus, 'opted_out');
+  await signed(event).expect(200);
+  assert.equal((await Customer.findById(guest._id)).optedOutAt.getTime(), stopped.optedOutAt.getTime());
+  assert.equal(await require('../src/models').WebhookReceipt.countDocuments({
+    businessId: second._id, eventId: 'stop-1'
+  }), 1);
   await deliver(mock);
   assert.equal((await log()).status, 'suppressed');
   assert.equal((await log()).attempts, 0);
@@ -507,6 +517,75 @@ test('WhatsApp mapping is admin-only, verified, unique and redacted', async t =>
   assert.equal(logs.length, 1);
   assert.ok(!JSON.stringify([mapped, logs]).includes(settings.META_ACCESS_TOKEN));
   assert.ok(requests.every(method => method === 'GET'));
+});
+
+test('manual hello requires approval and sends once without coupons or marketing signup', async t => {
+  const { HelloTest } = require('../src/models');
+  const town = await Business.findOne({ businessCode: 'town-kitchen' });
+  const path = '/businesses/' + town.id + '/whatsapp/hello-test';
+  const input = { recipient: '+12025550123', consentForOneHello: true };
+  const settings = {
+    MESSAGING_MODE: 'off', META_TEST_APPROVED: 'no', META_GRAPH_VERSION: 'v23.0',
+    META_PHONE_NUMBER_ID: '55555', META_WABA_ID: '44444', META_TEMPLATE: 'hello_world',
+    META_LANGUAGE: 'en_US', META_ACCESS_TOKEN: randomBytes(32).toString('hex'),
+    META_TEST_RECIPIENT: input.recipient, META_APP_SECRET: randomBytes(24).toString('hex'),
+    META_VERIFY_TOKEN: randomBytes(24).toString('hex')
+  };
+  const previous = { ...process.env };
+  Object.assign(process.env, settings);
+  t.after(() => {
+    for (const key of Object.keys(settings)) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  });
+  const outgoing = [];
+  let approved = false;
+  let timeout = false;
+  t.mock.method(global, 'fetch', async (url, opts) => {
+    if (url.includes('/phone_numbers?')) return Response.json({ data: [{ id: '55555' }] });
+    if (url.includes('/message_templates?')) return Response.json({ data: [{
+      name: 'hello_world', language: 'en_US', status: approved ? 'APPROVED' : 'PENDING',
+      components: [{ type: 'BODY', text: 'Hello World' }]
+    }] });
+    outgoing.push(JSON.parse(opts.body));
+    if (timeout) throw new Error('Simulated network timeout');
+    return Response.json({ messages: [{ id: 'wamid.hello' }] });
+  });
+  await post(path, input, owner).expect(403);
+  await post(path, input, platformToken).expect(400);
+  process.env.META_TEST_APPROVED = 'yes';
+  await post(path, { ...input, consentForOneHello: false }, platformToken).expect(400);
+  await post(path, { ...input, recipient: '+12025550124' }, platformToken).expect(403);
+  await post(path, input, platformToken).expect(422);
+  assert.equal(outgoing.length, 0);
+  approved = true;
+  const results = await Promise.all([1,2].map(() => post(path, input, platformToken)));
+  assert.deepEqual(results.map(r => r.status).sort(), [202,409]);
+  assert.equal(outgoing.length, 1);
+  assert.deepEqual(outgoing[0].template, { name: 'hello_world', language: { code: 'en_US' } });
+  assert.equal(outgoing[0].to, input.recipient.slice(1));
+  assert.equal(await Customer.countDocuments({ phoneE164: input.recipient }), 0);
+  const record = await HelloTest.findOne({ businessId: town._id });
+  assert.equal(record.status, 'accepted');
+  for (const status of ['sent', 'delivered', 'read', 'delivered']) {
+    const body = JSON.stringify({ object: 'whatsapp_business_account', entry: [{ id: '44444',
+      changes: [{ field: 'messages', value: { metadata: { phone_number_id: '55555' },
+        statuses: [{ id: 'wamid.hello', status, biz_opaque_callback_data: 'hello:' + record.id }] } }] }] });
+    const signature = createHmac('sha256', settings.META_APP_SECRET).update(body).digest('hex');
+    await api.post(webhook).type('json').set('X-Hub-Signature-256', 'sha256=' + signature).send(body).expect(200);
+  }
+  const result = await get(path, platformToken).expect(200);
+  assert.equal(result.body.data.status, 'read');
+  assert.ok(!result.text.includes(input.recipient));
+  assert.ok(!result.text.includes('wamid.hello'));
+  // Reset only this temporary fixture to exercise a separate timeout scenario.
+  await HelloTest.deleteOne({ _id: record._id });
+  timeout = true;
+  const uncertain = await post(path, input, platformToken).expect(202);
+  assert.equal(uncertain.body.data.status, 'uncertain');
+  await post(path, input, platformToken).expect(409);
+  assert.equal(outgoing.length, 2);
 });
 
 test('incompatible Meta templates stop before coupon creation or dispatch', async () => {

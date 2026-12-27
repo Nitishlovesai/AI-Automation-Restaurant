@@ -194,6 +194,17 @@ The same mapping can be submitted again. A sender phone ID cannot be shared, eve
 
 Sender verification and coupon eligibility are separate. A verified sender can be linked with a static template. Only an approved MARKETING template with one positional body parameter ({{1}}) and supported text components qualifies for the coupon worker. A static template such as hello_world cannot carry a coupon. The worker fails closed when the verification request fails. Check the configuration before scheduling any delivery.
 
+### One authorized hello_world test
+
+The manual connectivity test is separate from coupon campaigns. Keep the campaign worker disabled with `MESSAGING_MODE=off`. Only enable `META_TEST_APPROVED=yes` for an authorized test. Configure the mapped sender, webhook secrets, a single E.164 test recipient and the approved `hello_world` template in `en_US`.
+
+Use the platform admin Bearer token at `/api/v1/businesses/:id/whatsapp/hello-test`.
+
+- GET checks the attempt status and lists missing or invalid configuration keys. It never sends a message.
+- POST sends a real WhatsApp message. Only after the recipient explicitly agrees to this single test, supply their exact configured number in `recipient` and `consentForOneHello: true` as JSON. The server checks template approval, sender mapping and recipient before claiming one attempt per business.
+- HTTP 202 refers to the test operation. Inspect the returned status and poll GET for signed delivery updates. Accepted is not proof of delivery. An uncertain result must be reconciled without resending. A second attempt returns 409.
+- Set `META_TEST_APPROVED=no` afterwards. This flow never creates a marketing subscription, a coupon or campaign sales records.
+
 ### Authorized Meta test setup only
 
 Keep MESSAGING_MODE=off until an authorized test number, opted-in test recipient and approved text template are available. No production bulk messaging mode is provided. Configure all META_ fields in .env.example privately in the actual environment. Use a supported Graph version in vNN.0 format, E.164 recipient, language code and a template with one positional body parameter for the coupon code. Use separate app secret and webhook verify token values of at least 16 characters. Never paste credentials into chat or commit them.

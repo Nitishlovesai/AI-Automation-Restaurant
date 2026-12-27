@@ -54,7 +54,19 @@ campaign.index({ automation: 1, status: 1, scheduledAt: 1 });
 const receipt = new Schema({ ...tenant, eventId: text });
 receipt.index({ businessId: 1, eventId: 1 }, { unique: true });
 
+// Keep the connectivity test out of marketing consent, campaigns and analytics.
+const helloTest = new Schema({
+  businessId: { ...ref('Business'), unique: true },
+  actorId: ref('User'),
+  recipientHash: { ...text, select: false },
+  consentAt: { type: Date, required: true },
+  providerMessageId: { type: String, select: false },
+  status: { ...text, enum: ['sending', 'accepted', 'sent', 'delivered', 'read', 'failed', 'uncertain'] },
+  errorCode: Number
+}, { timestamps: true });
+
 module.exports = {
+  HelloTest: model('HelloTest', helloTest),
   WebhookReceipt: model('WebhookReceipt', receipt),
   Campaign: model('Campaign', campaign), Coupon: model('Coupon', coupon),
   Redemption: model('Redemption', redemption), MessageLog: model('MessageLog', message)

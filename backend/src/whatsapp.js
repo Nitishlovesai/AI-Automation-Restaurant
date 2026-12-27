@@ -30,9 +30,12 @@ router.get('/', (req, res) => {
     mapped: Boolean(req.restaurant.whatsapp?.phoneNumberId),
     matchesConfiguredSender: matches(req.restaurant, process.env),
     missingOrInvalid: result.success ? [] : result.error.issues.map(issue => issue.path[0]),
-    sendingOff: (process.env.MESSAGING_MODE || 'off') === 'off'
+    sendingOff: (process.env.MESSAGING_MODE || 'off') === 'off',
+    manualTestApproved: process.env.META_TEST_APPROVED === 'yes'
   } });
 });
+
+router.use('/hello-test', require('./hello'));
 
 router.post('/verify', async (req, res) => {
   empty.parse(req.body ?? {});

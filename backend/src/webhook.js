@@ -2,7 +2,7 @@ const express = require('express');
 const { createHmac, timingSafeEqual } = require('node:crypto');
 const mongoose = require('mongoose');
 const { z } = require('zod');
-const { Business, Customer, MessageLog, WebhookReceipt } = require('./models');
+const { Business, Customer, MessageLog, WebhookReceipt, HelloTest } = require('./models');
 const { fail } = require('./http');
 
 const router = express.Router();
@@ -29,7 +29,10 @@ const events = z.object({
   messages: z.array(z.object({
     id: z.string().min(1), from: z.string(), text: z.object({ body: z.string() }).optional()
   })).default([]),
-  statuses: z.array(z.object({ id: z.string().min(1), status: z.string() })).default([])
+  statuses: z.array(z.object({
+    id: z.string().min(1), status: z.string(), biz_opaque_callback_data: z.string().optional(),
+    errors: z.array(z.object({ code: z.number().optional() })).optional()
+  })).default([])
 });
 
 async function stop(businessId, message) {
@@ -71,6 +74,14 @@ router.post('/', express.raw({ type: 'application/json', limit: '256kb', inflate
       for (const message of value.messages) await stop(businessId, message);
       for (const event of value.statuses) {
         if (!previous.has(event.status)) continue;
+        // A signed callback may arrive before the send request returns its ID.
+        const marker = /^hello:([a-f0-9]{24})$/.exec(event.biz_opaque_callback_data || '');
+        const match = [{ providerMessageId: event.id }];
+        if (marker) match.push({ _id: marker[1], providerMessageId: { $exists: false } });
+        await HelloTest.updateOne({
+          businessId, $or: match,
+          status: { $in: ['sending', 'uncertain', ...previous.get(event.status)] }
+        }, { status: event.status, providerMessageId: event.id, errorCode: event.errors?.[0]?.code });
         await MessageLog.updateOne({ businessId, provider: 'meta_test', providerMessageId: event.id,
           status: { $in: previous.get(event.status) } }, { status: event.status });
       }
